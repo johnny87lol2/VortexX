@@ -37,7 +37,13 @@ namespace VortexX.Views
 
         void OnLoaded(object sender, RoutedEventArgs e)
         {
+            StartIndeterminate();
+        }
+
+        public void StartIndeterminate()
+        {
             double w = Track.ActualWidth;
+            Bar.Width = 120;
             if (!Motion.Enabled)
             {
                 Bar.Width = w * 0.4;
@@ -47,6 +53,48 @@ namespace VortexX.Views
             anim.RepeatBehavior = RepeatBehavior.Forever;
             anim.EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut };
             BarMove.BeginAnimation(TranslateTransform.XProperty, anim);
+        }
+
+        public void SetProgress(int pct)
+        {
+            BarMove.BeginAnimation(TranslateTransform.XProperty, null);
+            BarMove.X = 0;
+            Bar.Width = Math.Max(0, Track.ActualWidth * pct / 100.0);
+        }
+
+        static async Task<bool> UpdateRobloxCore(LoadingWindow w, string dir, Action<string> log, bool fresh = false)
+        {
+            w.SetStatus(Lang.T(fresh ? "load.installing" : "load.updating"));
+            try
+            {
+                await RobloxService.InstallAsync(dir,
+                    (p, m) => w.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        w.SetProgress(p);
+                        w.SetStatus(string.Format(Lang.T(fresh ? "load.installingpct" : "load.updatingpct"), p));
+                    })),
+                    m => { if (log != null) log(m); });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                if (log != null) log(string.Format(Lang.T("load.updatefail"), ex.Message));
+                if (fresh) throw;
+                return false;
+            }
+            finally
+            {
+                w.StartIndeterminate();
+            }
+        }
+
+        public static async Task UpdateRobloxStandalone(string dir, Action<string> log)
+        {
+            var w = new LoadingWindow();
+            w.SetStatus(Lang.T("load.updating"));
+            w.Show();
+            try { await UpdateRobloxCore(w, dir, log); }
+            finally { if (!w.IsClosed) w.Close(); }
         }
 
         public void SetStatus(string text)
@@ -74,6 +122,24 @@ namespace VortexX.Views
             w.Show();
             try
             {
+                if (!RobloxService.IsInstalled(dir))
+                {
+                    App.Logger.WriteLine("AutoInstall", "Roblox not installed, installing to " + dir);
+                    await UpdateRobloxCore(w, dir, log, true);
+                    w.SetStatus(Lang.T("load.preparing"));
+                }
+                bool auto = App.Settings.Prop.AutoUpdateRoblox;
+                bool running = RobloxService.IsRunning();
+                App.Logger.WriteLine("AutoUpdate", "enabled=" + auto + " running=" + running + " installed=" + RobloxService.GetInstalledVersion(dir));
+                if (auto && !running)
+                {
+                    string newVer = null;
+                    try { newVer = await RobloxService.GetUpdateVersionAsync(dir); }
+                    catch (Exception ex) { App.Logger.WriteLine("AutoUpdate", "check failed: " + ex.Message); }
+                    App.Logger.WriteLine("AutoUpdate", "update version=" + (newVer ?? "none"));
+                    if (newVer != null) await UpdateRobloxCore(w, dir, log);
+                    w.SetStatus(Lang.T("load.preparing"));
+                }
                 Action<string> both = m =>
                 {
                     if (log != null) log(m);
@@ -87,6 +153,15 @@ namespace VortexX.Views
                         await Task.Delay(500);
                     w.SetStatus(Lang.T("load.done"));
                     await Task.Delay(700);
+                    RobloxService.EnsureProtocols(dir);
+                    var fix = Task.Run(async () =>
+                    {
+                        foreach (int ms in new int[] { 3000, 7000, 15000 })
+                        {
+                            await Task.Delay(ms);
+                            if (App.Settings.Prop.WebJoin) RobloxService.EnsureProtocols(dir);
+                        }
+                    });
                 }
                 return ok;
             }

@@ -60,6 +60,7 @@ namespace VortexX.Views
             ChkAutoStart.IsChecked = _s.AutoStart;
             ChkAnim.IsChecked = _s.Animations;
             ChkWebJoin.IsChecked = _s.WebJoin;
+            ChkAutoRbx.IsChecked = _s.AutoUpdateRoblox;
             Motion.Enabled = _s.Animations;
             Motion.Init();
 
@@ -91,9 +92,21 @@ namespace VortexX.Views
                 var openFade = new System.Windows.Media.Animation.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(350));
                 if (Motion.Enabled) WinBorder.BeginAnimation(UIElement.OpacityProperty, openFade);
                 Tick();
-                if (_s.WebJoin && RobloxService.IsInstalled(_s.InstallDir)) RobloxService.RegisterProtocols(_s.InstallDir);
+                if (!_s.WebJoinMigrated)
+                {
+                    _s.WebJoin = true;
+                    _s.WebJoinMigrated = true;
+                    ChkWebJoin.IsChecked = true;
+                    SettingsService.Save(_s);
+                }
+                if (_s.WebJoin)
+                {
+                    try { WebDiagBox.Text = "ProcessPath: " + Environment.ProcessPath + "\n" + RobloxService.FixAndDescribeProtocols(_s.InstallDir); }
+                    catch { }
+                }
                 var upd = CheckUpdateAsync(true);
                 await CheckVersionAsync();
+                await AutoUpdateRobloxAsync();
             };
         }
 
@@ -208,7 +221,7 @@ namespace VortexX.Views
                 SrvJobIdVal, SrvCountryVal, SrvRegionVal, SrvCityVal, SrvTzVal, SrvIspVal,
                 SrvCoordVal, SrvAsVal, StgDirVal);
 
-            ForeC(tx, ChkFlushDns, ChkPowerMode, ChkAutoStart, ChkAnim, ChkWebJoin, RbZh, RbEn);
+            ForeC(tx, ChkFlushDns, ChkPowerMode, ChkAutoStart, ChkAnim, ChkWebJoin, ChkAutoRbx, RbZh, RbEn);
 
             InputIp.Background = bg;
             InputIp.Foreground = tx;
@@ -233,6 +246,8 @@ namespace VortexX.Views
             BtnStyle(ac, bg, ac, BtnChatSend);
             BtnStyle(bg1, ac, bd, BtnChatSaveKey, BtnChatFetch, BtnChatClear);
             ThemeMods();
+            WebDiagBox.Background = Br(c.Bg); WebDiagBox.Foreground = Br(c.Text); WebDiagBox.BorderBrush = Br(c.Border);
+            BtnStyle(Br(c.Bg1), Br(c.Accent), Br(c.Border), BtnWebDiag);
             ThemeSky();
             BuildModelChips();
             MarkProvider();
@@ -351,6 +366,8 @@ namespace VortexX.Views
             ChkAutoStart.Content = Lang.T("settings.autostart");
             ChkAnim.Content = Lang.T("settings.anim");
             ChkWebJoin.Content = Lang.T("settings.webjoin");
+            ChkAutoRbx.Content = Lang.T("settings.autorbx");
+            BtnWebDiag.Content = Lang.T("settings.webdiag");
             StgAboutTitle.Text = U("settings.about");
             StgAboutVer.Text = "VortexX";
             StgAboutDesc.Text = Lang.T("settings.aboutdesc");
@@ -437,6 +454,8 @@ namespace VortexX.Views
             }
             finally
             {
+                _installedVer = RobloxService.GetInstalledVersion(_s.InstallDir);
+                UpdateDynamic();
                 _launching = false;
                 BtnGoLaunch.IsEnabled = true;
                 BtnDoLaunch.IsEnabled = true;
@@ -514,8 +533,12 @@ namespace VortexX.Views
             }
         }
 
+        int _protoTick;
+
         void Tick()
         {
+            if (++_protoTick % 3 == 0 && _s.WebJoin)
+                RobloxService.EnsureProtocols(_s.InstallDir);
             _cpu = SysStats.Cpu();
             _ram = SysStats.Ram();
             SbCpuVal.Text = _cpu + "%";
@@ -710,6 +733,8 @@ namespace VortexX.Views
             }
             finally
             {
+                _installedVer = RobloxService.GetInstalledVersion(_s.InstallDir);
+                UpdateDynamic();
                 _launching = false;
                 BtnDoLaunch.IsEnabled = true;
             }
@@ -1101,6 +1126,48 @@ namespace VortexX.Views
                 bool sel = (b.Tag as string) == _s.Theme.ToString();
                 b.BorderThickness = new Thickness(sel ? 3 : 1);
             }
+        }
+
+        void BtnWebDiag_Click(object sender, RoutedEventArgs e)
+        {
+            WebDiagBox.Visibility = Visibility.Visible;
+            bool wasOn = _s.WebJoin;
+            _s.WebJoin = true;
+            ChkWebJoin.IsChecked = true;
+            SettingsService.Save(_s);
+            try
+            {
+                WebDiagBox.Text = "WebJoin setting before: " + wasOn + "\nProcessPath: " + Environment.ProcessPath + "\n"
+                    + RobloxService.FixAndDescribeProtocols(_s.InstallDir);
+            }
+            catch (Exception ex) { WebDiagBox.Text = ex.Message; }
+        }
+
+        void AutoRbx_Click(object sender, RoutedEventArgs e)
+        {
+            _s.AutoUpdateRoblox = ChkAutoRbx.IsChecked == true;
+            SettingsService.Save(_s);
+        }
+
+        async Task AutoUpdateRobloxAsync()
+        {
+            if (!_s.AutoUpdateRoblox || _installing || _launching || RobloxService.IsRunning()) return;
+            if (!RobloxService.IsInstalled(_s.InstallDir)) return;
+            string newVer = null;
+            try { newVer = await RobloxService.GetUpdateVersionAsync(_s.InstallDir); }
+            catch (Exception ex) { App.Logger.WriteLine("AutoUpdate", "check failed: " + ex.Message); }
+            App.Logger.WriteLine("AutoUpdate", "startup update version=" + (newVer ?? "none"));
+            if (newVer == null) return;
+            _installing = true;
+            try
+            {
+                await LoadingWindow.UpdateRobloxStandalone(_s.InstallDir,
+                    m => Dispatcher.BeginInvoke(new Action(() => AppendLog(InstLogText, InstLogScroll, m))));
+            }
+            finally { _installing = false; }
+            _installedVer = RobloxService.GetInstalledVersion(_s.InstallDir);
+            UpdateDynamic();
+            await CheckVersionAsync();
         }
 
         void WebJoin_Click(object sender, RoutedEventArgs e)

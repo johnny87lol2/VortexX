@@ -49,20 +49,18 @@ namespace VortexX
             string uri = FindLaunchUri(e.Args);
             if (uri != null)
             {
-                if (RobloxService.IsInstalled(s.InstallDir))
-                {
-                    Logger.WriteLine("WebJoin", "Launching from browser link");
-                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                    Views.LoadingWindow.LaunchWithProgress(s.InstallDir, s.FlushDns, s.PowerMode,
-                        m => Logger.WriteLine("WebJoin", m), uri)
-                        .ContinueWith(t => Dispatcher.Invoke(() =>
-                        {
-                            ShutdownMode = ShutdownMode.OnLastWindowClose;
-                            new Views.MainWindow().Show();
-                        }));
-                    return;
-                }
-                MessageBox.Show(Lang.T("web.notinstalled"), "VortexX", MessageBoxButton.OK, MessageBoxImage.Information);
+                Logger.WriteLine("WebJoin", "Launching from browser link");
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Views.LoadingWindow.LaunchWithProgress(s.InstallDir, s.FlushDns, s.PowerMode,
+                    m => Logger.WriteLine("WebJoin", m), uri)
+                    .ContinueWith(t => Dispatcher.Invoke(() =>
+                    {
+                        if (t.IsFaulted)
+                            MessageBox.Show(t.Exception.GetBaseException().Message, "VortexX", MessageBoxButton.OK, MessageBoxImage.Warning);
+                        ShutdownMode = ShutdownMode.OnLastWindowClose;
+                        new Views.MainWindow().Show();
+                    }));
+                return;
             }
 
             new Views.MainWindow().Show();

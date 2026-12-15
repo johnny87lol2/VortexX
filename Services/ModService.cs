@@ -102,6 +102,12 @@ namespace VortexX.Services
             }
         }
 
+        public static void ResetState()
+        {
+            try { if (File.Exists(StatePath)) File.Delete(StatePath); } catch { }
+            try { if (Directory.Exists(BackupDir)) Directory.Delete(BackupDir, true); } catch { }
+        }
+
         public static void EnsureFolder()
         {
             try { Directory.CreateDirectory(ModsDir); } catch { }
